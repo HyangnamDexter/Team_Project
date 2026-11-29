@@ -126,6 +126,41 @@ def test_box_verdict_label_refresh_keeps_second_box_selected(screen):
     assert box.options[1] == "박스 2 · 맞음"
 
 
+def test_review_preview_stays_full_frame_after_verdict_save_and_box_source_changes(screen, monkeypatch):
+    import numpy as np
+    import streamlit as st
+
+    open_page, database, canvases = screen
+    database.data["detections"]["I1"]["boxes"].append(
+        {"xmin": 30, "ymin": 32, "xmax": 40, "ymax": 42, "score": .7})
+    previews = []
+    monkeypatch.setattr(st, "image", lambda image, **kwargs: previews.append((image.copy(), kwargs)))
+    app = open_page("pages/3_Review.py")
+    first, settings = previews[-1]
+    assert first.shape == (64, 64, 3) and settings["caption"] == "박스 1 · 전체 영상"
+    np.testing.assert_array_equal(first[3, 2], [255, 227, 77])
+    button(app, "박스 검토 저장").click().run()  # 기본 판정 '맞음' 저장
+    assert not app.exception and not app.error
+    np.testing.assert_array_equal(previews[-1][0], first)
+    assert next(s for s in app.selectbox if s.label == "탐지 박스").options[0] == "박스 1 · 맞음"
+
+    next(s for s in app.selectbox if s.label == "탐지 박스").set_value(1).run()
+    second = previews[-1][0]
+    assert second.shape == first.shape
+    np.testing.assert_array_equal(second[32, 30], [255, 227, 77])
+    assert not np.array_equal(second[3, 2], [255, 227, 77])
+    next(r for r in app.radio if r.label == "판정").set_value("오검출")
+    button(app, "박스 검토 저장").click().run()
+    assert not app.exception and next(s for s in app.selectbox if s.label == "탐지 박스").value == 1
+    np.testing.assert_array_equal(previews[-1][0], second)
+    assert previews[-1][1]["caption"] == "박스 2 · 전체 영상"
+
+    next(s for s in app.selectbox if s.label == "검토할 탐지").set_value("opencv").run()
+    assert not app.exception and previews[-1][0].shape == first.shape
+    np.testing.assert_array_equal(previews[-1][0][12, 10], [69, 157, 255])
+    assert not canvases  # 읽기 전용 미리보기에 뷰어 캔버스의 viewport가 섞이지 않음
+
+
 def test_case_participants_and_times_are_human_readable_for_non_manager(screen):
     from datetime import datetime, timezone
     from test_review import TECH
