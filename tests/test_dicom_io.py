@@ -257,3 +257,53 @@ def test_other_numeric_tags_are_not_silently_repaired():
     from core.dicom_io import _number
     with pytest.raises(ValueError):
         _number(SimpleNamespace(InstanceNumber='1,'), 'InstanceNumber')
+
+
+# ---------------------------------------------------------------- 위치·간격 태그 형식 오류 (VinDr 일부 '0,141')
+def comma_decimal(raw: bytes, number: bytes) -> bytes:
+    assert raw.count(number) >= 1
+    return raw.replace(number, number.replace(b'.', b','))
+
+
+def test_pixel_spacing_with_decimal_comma_is_ignored_not_rejected(dicom_file):
+    import warnings
+
+    raw = dicom_file(PixelSpacing=[0.141, 0.141]).getvalue()
+    source = BytesIO(comma_decimal(raw, b'0.141'))   # 실제 VinDr 파일: PixelSpacing = ['0,141', '0,141']
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore', UserWarning)
+        pixels, header = load_dicom(source)
+    np.testing.assert_array_equal(pixels, [[0, 100], [200, 300]])
+    assert header['pixel_spacing'] is None                  # 0.141 로 추측해 고치지 않는다
+    assert header['invalid_tags'] == ['PixelSpacing']
+    assert 'PixelSpacing' in header['present_tags']
+
+
+def test_valid_spatial_tags_are_read_and_not_flagged(dicom_file):
+    _, header = load_dicom(dicom_file(PixelSpacing=[0.141, 0.2], ImagePositionPatient=[0, 0, 1.5],
+                                      ImageOrientationPatient=[1, 0, 0, 0, 1, 0]))
+    assert header['pixel_spacing'] == [0.141, 0.2]
+    assert header['image_position'] == [0, 0, 1.5]
+    assert header['image_orientation'] == [1, 0, 0, 0, 1, 0]
+    assert header['invalid_tags'] == []
+
+
+def test_invalid_image_position_only_that_tag_is_dropped(dicom_file):
+    import warnings
+
+    raw = dicom_file(PixelSpacing=[0.5, 0.5], ImagePositionPatient=[0, 0, 12.25]).getvalue()
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore', UserWarning)
+        _, header = load_dicom(BytesIO(comma_decimal(raw, b'12.25')))
+    assert header['image_position'] is None and header['invalid_tags'] == ['ImagePositionPatient']
+    assert header['pixel_spacing'] == [0.5, 0.5]
+
+
+def test_window_and_other_numbers_still_strict(dicom_file):
+    # 이번 수정은 위치·간격 태그만 다룬다. 창 값 등 다른 숫자의 잘못된 형식은 지금처럼 거절한다.
+    import warnings
+
+    raw = dicom_file(WindowCenter=36483.5, WindowWidth=4000.0).getvalue()
+    with warnings.catch_warnings(), pytest.raises(InvalidDicomError):
+        warnings.simplefilter('ignore', UserWarning)
+        load_dicom(BytesIO(comma_decimal(raw, b'36483.5')))

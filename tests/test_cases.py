@@ -413,3 +413,22 @@ def test_registration_accepts_window_tags_with_trailing_commas(tmp_path, with_pr
         assert "PatientName" in result["qc"]["phi_removed"]
     else:
         assert stored == data
+
+
+# ---------------------------------------------------------------- 리뷰 4주차: PixelSpacing 쉼표 소수점 (일부 VinDr 영상 등록 실패)
+@pytest.mark.parametrize("with_private_name", [False, True])
+def test_registration_accepts_pixel_spacing_with_decimal_comma(tmp_path, with_private_name):
+    import warnings
+
+    extra = {"PatientName": "Synthetic^Patient"} if with_private_name else {}
+    raw = dicom_bytes(PixelSpacing=[0.141, 0.141], **extra)
+    data = raw.replace(b"0.141", b"0,141")   # 실제 VinDr 파일과 같은 형식
+    db = FakeDB()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        result = register(db, tmp_path, data)  # 개인정보 태그 제거 후 다시 읽는 경로도 함께 확인
+    assert result["status"] == "접수"
+    image = db.data["images"][result["image_id"]]
+    assert image["pixel_spacing"] is None
+    assert any("PixelSpacing" in w for w in image["qc"]["warnings"])
+    assert image["qc"]["result"] == "warning"
