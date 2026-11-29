@@ -432,3 +432,35 @@ def test_registration_accepts_pixel_spacing_with_decimal_comma(tmp_path, with_pr
     assert image["pixel_spacing"] is None
     assert any("PixelSpacing" in w for w in image["qc"]["warnings"])
     assert image["qc"]["result"] == "warning"
+
+
+def test_position_tag_error_alone_does_not_claim_pixel_units(tmp_path):
+    # PR 리뷰: ImagePositionPatient 만 잘못되고 PixelSpacing 은 정상이면 측정은 mm 그대로라 픽셀 단위 안내가 없어야 한다
+    import warnings
+
+    raw = dicom_bytes(PixelSpacing=[0.5, 0.5], ImagePositionPatient=[0, 0, 12.25])
+    data = raw.replace(b"12.25", b"12,25")
+    db = FakeDB()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        result = register(db, tmp_path, data)
+    image = db.data["images"][result["image_id"]]
+    assert image["pixel_spacing"] == [0.5, 0.5]
+    tag_warnings = [w for w in image["qc"]["warnings"] if w.startswith("태그 값 형식 오류")]
+    assert tag_warnings == ["태그 값 형식 오류: ImagePositionPatient (값을 비워 두고 등록)"]
+    assert not any("픽셀 단위" in w for w in image["qc"]["warnings"])
+
+
+def test_both_tags_invalid_only_pixel_spacing_mentions_pixel_units(tmp_path):
+    import warnings
+
+    raw = dicom_bytes(PixelSpacing=[0.141, 0.141], ImagePositionPatient=[0, 0, 12.25])
+    data = raw.replace(b"0.141", b"0,141").replace(b"12.25", b"12,25")
+    db = FakeDB()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        result = register(db, tmp_path, data)
+    tag_warnings = sorted(w for w in db.data["images"][result["image_id"]]["qc"]["warnings"]
+                          if w.startswith("태그 값 형식 오류"))
+    assert tag_warnings == ["태그 값 형식 오류: ImagePositionPatient (값을 비워 두고 등록)",
+                            "태그 값 형식 오류: PixelSpacing (값을 비워 두고 등록, 거리 측정은 픽셀 단위)"]
