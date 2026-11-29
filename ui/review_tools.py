@@ -9,7 +9,7 @@ from core.dicom_io import apply_window, load_dicom
 from core.workflow import DONE, IN_REVIEW, MANAGER, READER, PermissionDenied
 from services import box_review, notes, processing
 from services.access import case_images, original_path
-from ui.dicom_canvas import image_canvas
+from ui.review_preview import box_preview
 from ui.viewer_tools import COLORS, can_edit
 from ui.display import format_kst
 from services.case_people import UNKNOWN_USER
@@ -97,10 +97,8 @@ def render_box_reviews(user, image_id, case, db, root, user_labels=None):
         pixels, header = load_dicom(original_path(image_doc, root))
         wc, ww = header.get("window_center"), header.get("window_width")
         image = apply_window(pixels, wc, ww) if wc is not None and ww is not None else apply_window(pixels)
-        box = dict(doc["boxes"][index], color=COLORS[source], label=f"박스 {index + 1}")
-        image_canvas(image, rows=image.shape[0], cols=image.shape[1], crop=[0, 0, image.shape[1], image.shape[0]],
-                     zoom=1, mode="view", points=[], boxes=[box], label="", token=signature,
-                     epoch=0, read_only=True, max_height=480, key="review_box_canvas", default=None)
+        preview = box_preview(image, doc["boxes"][index], COLORS[source])
+        st.image(preview, caption=f"박스 {index + 1} · 전체 영상", output_format="PNG")
     except (OSError, ValueError):
         st.warning("검토용 영상을 읽을 수 없습니다. 저장 경로를 확인하세요.")
     st.write({k: doc["boxes"][index][k] for k in ("xmin", "ymin", "xmax", "ymax")})
