@@ -55,6 +55,7 @@ def load_dicom(file) -> tuple[np.ndarray, dict]:
     촬영 종류가 명시된 경우 지원 목록을 검사한다.
     압축 영상은 pydicom 디코더가 설치된 경우에만 읽을 수 있다.
     WC/WW 문자열의 비표준 끝 쉼표 하나는 읽을 때 제거한다. 원본 파일은 변경하지 않는다.
+    위치·간격 태그(PixelSpacing 등) 값을 읽을 수 없으면 None 으로 두고 header["invalid_tags"]에 기록한다.
     """
     try:
         if hasattr(file, "seek"):
@@ -100,11 +101,24 @@ def load_dicom(file) -> tuple[np.ndarray, dict]:
             "sop_instance_uid": str(getattr(ds, "SOPInstanceUID", "") or ""),
             "burned_in_annotation": str(getattr(ds, "BurnedInAnnotation", "") or ""),
         }
+        # 위치·간격 태그는 표시·측정용 보조 정보다. 값 형식이 잘못돼도(예: 일부 VinDr의 '0,141' 쉼표 소수점)
+        # 영상 전체를 거절하지 않고 그 값만 비워 둔 뒤 invalid_tags 에 남긴다. 값을 추측해 고치지는 않는다.
+        header["invalid_tags"] = []
         for key, tag in (("image_position", "ImagePositionPatient"),
                          ("image_orientation", "ImageOrientationPatient"),
                          ("pixel_spacing", "PixelSpacing")):
             value = getattr(ds, tag, None)
-            header[key] = [float(v) for v in value] if value is not None else None
+            if value is None:
+                header[key] = None
+                continue
+            try:
+                numbers = [float(v) for v in (value if isinstance(value, (list, tuple, MultiValue)) else [value])]
+                if not numbers or not all(np.isfinite(numbers)):
+                    raise ValueError(tag)
+                header[key] = numbers
+            except (TypeError, ValueError):
+                header[key] = None
+                header["invalid_tags"].append(tag)
         return arr, header
     except InvalidDicomError:
         raise

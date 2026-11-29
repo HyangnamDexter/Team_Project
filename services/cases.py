@@ -61,8 +61,14 @@ def run_checks(pixels, header: dict) -> dict:
     quality = image_quality(img, modality)
     tags = tag_check(header, modality)
     issues = quality["issues"] + tags["issues"]
+    # 값 형식이 잘못돼 읽지 못한 보조 태그 (예: PixelSpacing '0,141'). 등록은 하고 경고로 남긴다.
+    # 거리 측정 단위가 바뀌는 것은 PixelSpacing 이 비었을 때뿐이라, 그때만 픽셀 단위 안내를 붙인다.
+    warnings = tags["warnings"] + [
+        f"태그 값 형식 오류: {tag} (값을 비워 두고 등록"
+        + (", 거리 측정은 픽셀 단위)" if tag == "PixelSpacing" else ")")
+        for tag in header.get("invalid_tags", [])]
     return {
-        "result": "fail" if issues else ("warning" if tags["warnings"] else "pass"),
+        "result": "fail" if issues else ("warning" if warnings else "pass"),
         "modality": modality,
         "sampled_slices": [0],
         "brightness": quality["brightness"],
@@ -72,7 +78,7 @@ def run_checks(pixels, header: dict) -> dict:
         "phi_removed": [],
         "series": None,
         "issues": issues,
-        "warnings": tags["warnings"],
+        "warnings": warnings,
         "thresholds_version": QC_THRESHOLDS_VERSION,
     }
 
